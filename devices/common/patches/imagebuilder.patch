@@ -1,20 +1,5 @@
 --- a/include/image.mk
 +++ b/include/image.mk
-@@ -369,14 +369,6 @@ define Image/gzip-ext4-padded-squashfs
- 
- endef
- 
--ifdef CONFIG_TARGET_ROOTFS_TARGZ
--  define Image/Build/targz
--	$(TAR) -cp --numeric-owner --owner=0 --group=0 --mode=a-s --sort=name \
--		$(if $(SOURCE_DATE_EPOCH),--mtime="@$(SOURCE_DATE_EPOCH)") \
--		-C $(TARGET_DIR)/ . | gzip -9n > $(BIN_DIR)/$(IMG_PREFIX)$(if $(PROFILE_SANITIZED),-$(PROFILE_SANITIZED))-rootfs.tar.gz
--  endef
--endif
--
- ifdef CONFIG_TARGET_ROOTFS_CPIOGZ
-   define Image/Build/cpiogz
- 	( cd $(TARGET_DIR); find . | $(STAGING_DIR_HOST)/bin/cpio -o -H newc -R 0:0 | gzip -9n >$(BIN_DIR)/$(IMG_ROOTFS).cpio.gz )
 @@ -754,7 +746,7 @@ define Device/Build/kernel
  endef
  
