@@ -34,38 +34,47 @@
 
 --- a/package/network/services/dnsmasq/files/dnsmasq.init
 +++ b/package/network/services/dnsmasq/files/dnsmasq.init
-@@ -1217,6 +1216,20 @@ dnsmasq_start()
+@@ -1287,6 +1287,28 @@
  	[ -e "$hostsfile" ] && procd_add_jail_mount $hostsfile
  
  	procd_close_instance
 +	config_get_bool dns_redirect "$cfg" dns_redirect 0
 +	config_get dns_port "$cfg" port 53
 +	if [ "$dns_redirect" = 1 ]; then
-+	if [ -n "$(command -v nft)" ]; then
-+		nft add table inet dnsmasq
-+		nft add chain inet dnsmasq prerouting "{ type nat hook prerouting priority -105; policy accept; }"
-+		nft add rule inet dnsmasq prerouting "meta nfproto { ipv4, ipv6 } udp dport 53 counter redirect to :$dns_port comment \"DNSMASQ HIJACK\""
-+	else
-+		iptables -t nat -A PREROUTING -m comment --comment "DNSMASQ" -p udp --dport 53 -j REDIRECT --to-ports $dns_port
-+		iptables -t nat -A PREROUTING -m comment --comment "DNSMASQ" -p tcp --dport 53 -j REDIRECT --to-ports $dns_port
-+		[ -n "$(command -v ip6tables)" ] && ip6tables -t nat -A PREROUTING -m comment --comment "DNSMASQ" -p udp --dport 53 -j REDIRECT --to-ports $dns_port
-+		[ -n "$(command -v ip6tables)" ] && ip6tables -t nat -A PREROUTING -m comment --comment "DNSMASQ" -p tcp --dport 53 -j REDIRECT --to-ports $dns_port
-+	fi
++		local lan_if
++		network_get_device lan_if lan 2>/dev/null
++		[ -n "$lan_if" ] || lan_if="$(uci -q get network.lan.device || echo br-lan)"
++		if [ -n "$(command -v nft)" ]; then
++			nftables_clear
++			nft add table inet dnsmasq
++			nft add chain inet dnsmasq prerouting "{ type nat hook prerouting priority -105; policy accept; }"
++			nft add rule inet dnsmasq prerouting "iifname \"$lan_if\" meta nfproto { ipv4, ipv6 } meta l4proto { tcp, udp } th dport 53 counter redirect to :$dns_port comment \"DNSMASQ LAN HIJACK\""
++		else
++			iptables_clear
++			for cmd in iptables ip6tables; do
++				command -v "$cmd" >/dev/null 2>&1 || continue
++				"$cmd" -t nat -N DNSMASQ_HIJACK 2>/dev/null
++				"$cmd" -t nat -A PREROUTING -j DNSMASQ_HIJACK
++				"$cmd" -t nat -A DNSMASQ_HIJACK -i "$lan_if" -p udp --dport 53 -j REDIRECT --to-ports "$dns_port"
++				"$cmd" -t nat -A DNSMASQ_HIJACK -i "$lan_if" -p tcp --dport 53 -j REDIRECT --to-ports "$dns_port"
++			done
++		fi
 +	fi
  }
  
  dnsmasq_stop()
-@@ -1234,6 +1247,21 @@ dnsmasq_stop()
+@@ -1304,6 +1326,22 @@
  	rm -f ${BASEDHCPSTAMPFILE}.${cfg}.*.dhcp
  }
  
 +iptables_clear()
 +{
-+	config_get dns_port "$cfg" port 53
-+	iptables -t nat -D PREROUTING -m comment --comment "DNSMASQ" -p udp --dport 53 -j REDIRECT --to-ports $dns_port 2>"/dev/null"
-+	iptables -t nat -D PREROUTING -m comment --comment "DNSMASQ" -p tcp --dport 53 -j REDIRECT --to-ports $dns_port 2>"/dev/null"
-+	[ -n "$(command -v ip6tables)" ] && ip6tables -t nat -D PREROUTING -m comment --comment "DNSMASQ" -p udp --dport 53 -j REDIRECT --to-ports $dns_port 2>"/dev/null"
-+	[ -n "$(command -v ip6tables)" ] && ip6tables -t nat -D PREROUTING -m comment --comment "DNSMASQ" -p tcp --dport 53 -j REDIRECT --to-ports $dns_port 2>"/dev/null"
++	for cmd in iptables ip6tables; do
++		command -v "$cmd" >/dev/null 2>&1 || continue
++		while "$cmd" -t nat -D PREROUTING -j DNSMASQ_HIJACK 2>/dev/null; do :; done
++		"$cmd" -t nat -F DNSMASQ_HIJACK 2>/dev/null
++		"$cmd" -t nat -X DNSMASQ_HIJACK 2>/dev/null
++	done
 +}
 +
 +nftables_clear()
@@ -76,8 +85,8 @@
 +
  add_interface_trigger()
  {
- 	local interface ignore
-@@ -1304,6 +1332,7 @@ start_service() {
+ 	local interface ifname ignore
+@@ -1375,6 +1413,7 @@
  }
  
  reload_service() {
@@ -85,7 +94,7 @@
  	rc_procd start_service "$@"
  	procd_send_signal dnsmasq "$@"
  }
-@@ -1330,4 +1359,5 @@ stop_service() {
+@@ -1401,4 +1440,5 @@
  	else
  		config_foreach dnsmasq_stop dnsmasq
  	fi

@@ -1,0 +1,168 @@
+From: Sumit Gupta <sumitg@nvidia.com>
+Subject: [PATCH] arm64: cpuinfo: Enhance "model name" with MIDR lookup for 64bit/32bit tasks
+
+Decode MIDR_EL1 implementer, part number, variant, and revision to display
+actual CPU microarchitecture names in /proc/cpuinfo, using ELF_PLATFORM
+for native 64-bit tasks and COMPAT_ELF_PLATFORM for 32-bit compat tasks.
+---
+ arch/arm64/kernel/cpuinfo.c | 149 +++++++++++++++++++++++++++++++++++-
+ 1 file changed, 146 insertions(+), 3 deletions(-)
+
+--- a/arch/arm64/kernel/cpuinfo.c
++++ b/arch/arm64/kernel/cpuinfo.c
+@@ -206,9 +206,152 @@ static int c_show(struct seq_file *m, vo
+ 		 * "processor".  Give glibc what it expects.
+ 		 */
+ 		seq_printf(m, "processor\t: %d\n", i);
+-		if (compat)
+-			seq_printf(m, "model name\t: ARMv8 Processor rev %d (%s)\n",
+-				   MIDR_REVISION(midr), COMPAT_ELF_PLATFORM);
++		{
++			static const struct {
++				u8 impl;
++				const char *name;
++			} cpu_imps[] = {
++				{ 0x41, "ARM" },
++				{ 0x42, "Broadcom" },
++				{ 0x43, "Cavium" },
++				{ 0x46, "Fujitsu" },
++				{ 0x48, "HiSilicon" },
++				{ 0x4e, "NVIDIA" },
++				{ 0x50, "APM" },
++				{ 0x51, "Qualcomm" },
++				{ 0x53, "Samsung" },
++				{ 0x61, "Apple" },
++				{ 0x70, "Phytium" },
++				{ 0xc0, "Ampere" },
++				{ 0, NULL }
++			};
++			static const struct {
++				u8 impl;
++				u16 part;
++				const char *name;
++			} cpu_parts[] = {
++				/* ARM */
++				{ 0x41, 0xd02, "Cortex-A34" },
++				{ 0x41, 0xd03, "Cortex-A53" },
++				{ 0x41, 0xd04, "Cortex-A35" },
++				{ 0x41, 0xd05, "Cortex-A55" },
++				{ 0x41, 0xd06, "Cortex-A65" },
++				{ 0x41, 0xd07, "Cortex-A57" },
++				{ 0x41, 0xd08, "Cortex-A72" },
++				{ 0x41, 0xd09, "Cortex-A73" },
++				{ 0x41, 0xd0a, "Cortex-A75" },
++				{ 0x41, 0xd0b, "Cortex-A76" },
++				{ 0x41, 0xd0c, "Neoverse-N1" },
++				{ 0x41, 0xd0d, "Cortex-A77" },
++				{ 0x41, 0xd0e, "Cortex-A76AE" },
++				{ 0x41, 0xd40, "Neoverse-V1" },
++				{ 0x41, 0xd41, "Cortex-A78" },
++				{ 0x41, 0xd42, "Cortex-A78AE" },
++				{ 0x41, 0xd43, "Cortex-A65AE" },
++				{ 0x41, 0xd44, "Cortex-X1" },
++				{ 0x41, 0xd46, "Cortex-A510" },
++				{ 0x41, 0xd47, "Cortex-A710" },
++				{ 0x41, 0xd48, "Cortex-X2" },
++				{ 0x41, 0xd49, "Neoverse-N2" },
++				{ 0x41, 0xd4a, "Neoverse-E1" },
++				{ 0x41, 0xd4b, "Cortex-A78C" },
++				{ 0x41, 0xd4c, "Cortex-X1C" },
++				{ 0x41, 0xd4d, "Cortex-A715" },
++				{ 0x41, 0xd4e, "Cortex-X3" },
++				{ 0x41, 0xd4f, "Neoverse-V2" },
++				{ 0x41, 0xd80, "Cortex-A520" },
++				{ 0x41, 0xd81, "Cortex-A720" },
++				{ 0x41, 0xd82, "Cortex-X4" },
++				{ 0x41, 0xd84, "Neoverse-V3" },
++				{ 0x41, 0xd85, "Cortex-X925" },
++				{ 0x41, 0xd87, "Cortex-A725" },
++				{ 0x41, 0xd8e, "Neoverse-N3" },
++				/* Broadcom */
++				{ 0x42, 0x100, "Brahma-B53" },
++				{ 0x42, 0x516, "ThunderX2" },
++				/* Cavium */
++				{ 0x43, 0x0a1, "ThunderX" },
++				{ 0x43, 0x0a2, "ThunderX-81XX" },
++				{ 0x43, 0x0a3, "ThunderX-83XX" },
++				{ 0x43, 0x0af, "ThunderX2-99XX" },
++				/* Fujitsu & HiSilicon & NVIDIA & APM */
++				{ 0x46, 0x001, "A64FX" },
++				{ 0x48, 0xd01, "Kunpeng-920" },
++				{ 0x4e, 0x003, "Denver-2" },
++				{ 0x4e, 0x004, "Carmel" },
++				{ 0x50, 0x000, "X-Gene" },
++				/* Qualcomm */
++				{ 0x51, 0x001, "Oryon" },
++				{ 0x51, 0x800, "Kryo-2xx-Gold" },
++				{ 0x51, 0x801, "Kryo-2xx-Silver" },
++				{ 0x51, 0x802, "Kryo-3xx-Gold" },
++				{ 0x51, 0x803, "Kryo-3xx-Silver" },
++				{ 0x51, 0x804, "Kryo-4xx-Gold" },
++				{ 0x51, 0x805, "Kryo-4xx-Silver" },
++				{ 0x51, 0xc00, "Falkor" },
++				{ 0x51, 0xc01, "Saphira" },
++				/* Apple */
++				{ 0x61, 0x022, "M1-Icestorm" },
++				{ 0x61, 0x023, "M1-Firestorm" },
++				{ 0x61, 0x024, "M1-Icestorm-Pro" },
++				{ 0x61, 0x025, "M1-Firestorm-Pro" },
++				{ 0x61, 0x028, "M1-Icestorm-Max" },
++				{ 0x61, 0x029, "M1-Firestorm-Max" },
++				{ 0x61, 0x032, "M2-Blizzard" },
++				{ 0x61, 0x033, "M2-Avalanche" },
++				{ 0x61, 0x034, "M2-Blizzard-Pro" },
++				{ 0x61, 0x035, "M2-Avalanche-Pro" },
++				{ 0x61, 0x038, "M2-Blizzard-Max" },
++				{ 0x61, 0x039, "M2-Avalanche-Max" },
++				/* Phytium */
++				{ 0x70, 0x303, "FTC310" },
++				{ 0x70, 0x660, "FTC660" },
++				{ 0x70, 0x661, "FTC661" },
++				{ 0x70, 0x662, "FTC662" },
++				{ 0x70, 0x663, "FTC663" },
++				{ 0x70, 0x664, "FTC664" },
++				{ 0x70, 0x862, "FTC862" },
++				/* Ampere */
++				{ 0xc0, 0xac3, "Ampere-1" },
++				{ 0xc0, 0xac4, "Ampere-1A" },
++				{ 0, 0, NULL }
++			};
++			const char *imp_name = NULL;
++			const char *part_name = NULL;
++			const char *platform = ELF_PLATFORM;
++			u32 impl = MIDR_IMPLEMENTOR(midr);
++			u32 part = MIDR_PARTNUM(midr);
++			u32 var = MIDR_VARIANT(midr);
++			u32 rev = MIDR_REVISION(midr);
++			int k;
++
++#ifdef COMPAT_ELF_PLATFORM
++			if (compat)
++				platform = COMPAT_ELF_PLATFORM;
++#endif
++			for (k = 0; cpu_imps[k].name; k++) {
++				if (cpu_imps[k].impl == impl) {
++					imp_name = cpu_imps[k].name;
++					break;
++				}
++			}
++			for (k = 0; cpu_parts[k].name; k++) {
++				if (cpu_parts[k].impl == impl &&
++				    cpu_parts[k].part == part) {
++					part_name = cpu_parts[k].name;
++					break;
++				}
++			}
++			if (imp_name && part_name)
++				seq_printf(m, "model name\t: %s %s r%up%u (%s)\n",
++					   imp_name, part_name, var, rev, platform);
++			else if (imp_name)
++				seq_printf(m, "model name\t: %s CPU (0x%03x) r%up%u (%s)\n",
++					   imp_name, part, var, rev, platform);
++			else
++				seq_printf(m, "model name\t: ARM64 Processor rev %u (%s)\n",
++					   rev, platform);
++		}
+ 
+ 		seq_printf(m, "BogoMIPS\t: %lu.%02lu\n",
+ 			   loops_per_jiffy / (500000UL/HZ),
