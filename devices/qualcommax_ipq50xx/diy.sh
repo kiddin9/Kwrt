@@ -16,4 +16,6 @@ wget -N https://raw.githubusercontent.com/coolsnowwolf/lede/master/target/linux/
 
 wget -N https://github.com/openwrt/openwrt/raw/refs/heads/main/scripts/mercusys-fwup.py -P scripts/
 
+wget -N https://github.com/openwrt/openwrt/pull/21495.patch -P patches/
+
 rm -rf package/feeds/kiddin9/{quectel_QMI_WWAN,simcom_QMI_WWAN,fibocom_QMI_WWAN,quectel_MHI,rkp-ipid} package/feeds/packages/{v4l2loopback,libpfring,xtables-addons}
