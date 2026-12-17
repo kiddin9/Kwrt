@@ -5,11 +5,13 @@ SHELL_FOLDER=$(dirname $(readlink -f "$0"))
 
 #bash $SHELL_FOLDER/../common/kernel_6.6.sh
 
-rm -rf package/boot target/linux/rockchip
+rm -rf package/boot/uboot-rockchip target/linux/rockchip
 
-git_clone_path master https://github.com/coolsnowwolf/lede target/linux/rockchip package/boot
+git_clone_path master https://github.com/coolsnowwolf/lede target/linux/rockchip package/boot/uboot-rockchip
 
 git_clone_path main https://github.com/SlAlot/ImmortalWrt_Photonicat1 package/luci-app-swrt-power package/swrt-pcat-manager  package/wlmb-server  package/luci-app-wlmbstart
+
+wget -N https://github.com/coolsnowwolf/lede/raw/refs/heads/master/package/boot/uboot-envtools/files/rockchip -P package/boot/uboot-tools/uboot-envtools/files/
 
 wget -N https://github.com/istoreos/istoreos/raw/refs/heads/istoreos-23.05/target/linux/rockchip/patches-5.15/305-r2s-pwm-fan.patch -P target/linux/rockchip/patches-6.12/
 
@@ -36,8 +38,6 @@ sed -i -e '/KERNEL_TESTING_PATCHVER/d' -e 's/DEFAULT_PACKAGES +=/DEFAULT_PACKAGE
 
 sed -i 's/Ariaboard/光影猫/' target/linux/rockchip/image/armv8.mk
 sed -i 's/\bpcat-firmware pcat-manager\b/swrt-pcat-manager luci-app-swrt-power wlmb-server luci-app-wlmbstart ath10k-firmware-qca9377-sdio kmod-usb-net-cdc-mbim kmod-usb-net-qmi-wwan kmod-usb-serial-option uqmi/g' target/linux/rockchip/image/armv8.mk
-
-sed -i '/include $(INCLUDE_DIR)\/package.mk/a MAKE_FLAGS += NO_PYTHON=1 NO_SDL=1' package/boot/uboot-envtools/Makefile
 
 sed -i -e 's/6.18/6.12/' \
 	   target/linux/rockchip/Makefile
