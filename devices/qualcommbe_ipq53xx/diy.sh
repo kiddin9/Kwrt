@@ -8,6 +8,9 @@ git_clone_path main https://github.com/openwrt/openwrt package/kernel
 
 rm -rf package/kernel/mac80211
 git_clone_path master https://github.com/coolsnowwolf/lede  target/linux/generic target/linux/qualcommbe package/boot package/firmware package/kernel/mac80211 package/kernel/rtl837x
+
+sed -i '/include $(INCLUDE_DIR)\/package.mk/a MAKE_FLAGS += NO_PYTHON=1 NO_SDL=1' package/boot/uboot-envtools/Makefile
+
 rm package/kernel/mac80211/patches-qualcommbe/build/160-backports-sockaddr_unsized-is-in-6.18.57.patch
 
 wget -N https://github.com/coolsnowwolf/lede/raw/refs/heads/master/include/kernel-6.18 -P target/linux/generic/
