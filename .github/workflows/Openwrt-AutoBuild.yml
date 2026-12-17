@@ -214,8 +214,15 @@ jobs:
         fi
         cat .config
 
+    - name: Prepare Cache Action
+      run: |
+        git clone --depth 1 https://github.com/stupidloud/cachewrtbuild.git .github/actions/cachewrtbuild
+        sed -i 's/post-if:.*/post-if: "!cancelled() \&\& env.SAVE_CACHE == '\''true'\''"/' .github/actions/cachewrtbuild/action.yml
+        grep "post-if" .github/actions/cachewrtbuild/action.yml
+
     - name: Cache
-      uses: stupidloud/cachewrtbuild@main
+      id: cache
+      uses: ./.github/actions/cachewrtbuild
       with:
         ccache: 'false'
         mixkey: ${{ matrix.target }}
@@ -232,13 +239,111 @@ jobs:
       id: compile
       run: |
         shopt -s extglob
+        set -o pipefail
         df -hT
         cd openwrt
-        echo -e "$(($(nproc)+1)) thread compile"
-        make -j$(($(nproc)+1)) || { log=$(mktemp);make V=s &>$log; } || { tail -50 $log; curl -k --data chat_id="${{ env.TELEGRAM_CHAT_ID }}" --data "text=❌ OpenWrt ${{ env.VERSION }} ${{matrix.target}} 编译失败 😂" "https://api.telegram.org/bot${{ env.TELEGRAM_TOKEN }}/sendMessage";df -hT;exit 1; }
+
+        THREADS=$(($(nproc)+1))
+        echo "🚀 开始多线程编译 (${THREADS} 线程)..."
+
+        BUILD_STATUS=0
+        LOG_FILE="$GITHUB_WORKSPACE/compile_error.log"
+        CLEAN_LOG="$GITHUB_WORKSPACE/compile_error_clean.log"
+
+        if ! make -j"${THREADS}"; then
+          echo "::warning::多线程编译失败，正在切换单线程详细模式 (make -j1 V=s) 定位具体错误..."
+          echo "::group::📋 单线程详细编译输出 (make -j1 V=s)"
+          if ! make -j1 V=s 2>&1 | tee "$LOG_FILE"; then
+            BUILD_STATUS=1
+          fi
+          echo "::endgroup::"
+        fi
+
+        # 无论成功或失败，在上传缓存前先清理冗余大文件
         rm -rf staging_dir/toolchain-*/bin/*openwrt-linux-musl-lto-dump
         rm -rf staging_dir/toolchain-*/initial
+
+        # 检查工具链是否已完整编译，防止工具链半成品污染后续缓存
+        if find staging_dir -maxdepth 3 -name ".toolchain_compile" 2>/dev/null | grep -q . \
+           || [ "${{ steps.cache.outputs.hit }}" = "true" ] \
+           || [ -d ".ccache" ]; then
+          echo "SAVE_CACHE=true" >> "$GITHUB_ENV"
+          echo "✅ 检测到完整工具链/有效缓存，任务收尾时将自动上传缓存。"
+        else
+          echo "::warning::工具链尚未编译完成，跳过本次缓存上传以避免污染下次构建。"
+        fi
+
+        if [ "$BUILD_STATUS" -ne 0 ]; then
+          # 去除 ANSI 颜色转义符，便于精准检索和阅读
+          sed -E 's/\x1B\[[0-9;]*[a-zA-Z]//g' "$LOG_FILE" > "$CLEAN_LOG"
+
+          # 1. 自动定位编译失败的具体模块/软件包路径
+          FAILED_PKG=$(grep -Eo "ERROR: [^ ]+ failed to build" "$CLEAN_LOG" | tail -n 1 | awk '{print $2}' || true)
+          if [ -z "$FAILED_PKG" ]; then
+            FIRST_ERR_LINE=$(grep -n -m 1 -E "make\[[0-9]+\]: \*\*\* " "$CLEAN_LOG" | cut -d: -f1 || true)
+            if [ -n "$FIRST_ERR_LINE" ]; then
+              FAILED_PKG=$(sed -n "${FIRST_ERR_LINE},\$p" "$CLEAN_LOG" | grep -m 1 -Eo "Leaving directory '.*'" | sed -E "s|.*openwrt/||; s|'$||" || true)
+            fi
+          fi
+          [ -z "$FAILED_PKG" ] && FAILED_PKG="未知模块 (请查看下方日志尾部)"
+
+          # 2. 提取核心编译器/链接器/依赖/补丁报错行（带行号）
+          KEY_ERRORS=$(grep -n -E "(^| )(error:|fatal error:|undefined reference to|CMake Error|ERROR:|Cannot satisfy the following dependencies|unable to select packages|unsatisfied constraints|Patch failed|Hunk #[0-9]+ FAILED|configure: error:|collect2: error:|ld: )" "$CLEAN_LOG" | tail -n 45 || true)
+
+          echo "=================================================================="
+          echo "❌ 编译失败目标: ${{ matrix.target }} (失败模块: ${FAILED_PKG})"
+          echo "=================================================================="
+          if [ -n "$KEY_ERRORS" ]; then
+            echo "🔍 关键报错摘录:"
+            echo "$KEY_ERRORS"
+            echo "------------------------------------------------------------------"
+          fi
+          echo "📜 单线程编译日志尾部 (最后 200 行):"
+          tail -n 200 "$CLEAN_LOG"
+          echo "=================================================================="
+
+          # 3. 生成 GitHub Actions 顶部错误卡片与 Job Summary 诊断报告
+          echo "::error title=OpenWrt 编译失败 (${{ matrix.target }})::失败模块: ${FAILED_PKG}"
+          {
+            echo "## ❌ OpenWrt 编译失败诊断 (\`${{ matrix.target }}\`)"
+            echo "- **固件版本**: \`${{ env.VERSION }}\`"
+            echo "- **失败模块**: \`${FAILED_PKG}\`"
+            echo ""
+            echo "### 🔍 关键报错摘录"
+            echo '```text'
+            if [ -n "$KEY_ERRORS" ]; then
+              echo "$KEY_ERRORS"
+            else
+              echo "未匹配到标准错误关键字，请参考下方日志尾部或下载完整日志 Artifact。"
+            fi
+            echo '```'
+            echo ""
+            echo "### 📜 单线程日志尾部 (最后 200 行)"
+            echo '```text'
+            tail -n 200 "$CLEAN_LOG"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          # 4. Telegram 失败通知（附带失败模块与运行页直达链接）
+          if [ -n "${{ env.TELEGRAM_TOKEN }}" ] && [[ ! "${{ github.event.action }}" =~ notg ]]; then
+            RUN_URL="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+            MSG=$(printf "❌ OpenWrt %s %s 编译失败 😂\n📦 失败模块: %s\n🔗 日志详情: %s" "${{ env.VERSION }}" "${{ matrix.target }}" "$FAILED_PKG" "$RUN_URL")
+            curl -s -k --data-urlencode "chat_id=${{ env.TELEGRAM_CHAT_ID }}" --data-urlencode "text=${MSG}" "https://api.telegram.org/bot${{ env.TELEGRAM_TOKEN }}/sendMessage" > /dev/null || true
+          fi
+
+          df -hT
+          exit 1
+        fi
+
         df -hT
+
+    - name: Upload error log on failure
+      uses: actions/upload-artifact@main
+      if: failure() && hashFiles('compile_error_clean.log') != ''
+      with:
+        name: error-log_${{ env.VERSION }}_${{ matrix.target }}
+        path: compile_error_clean.log
+        retention-days: 7
 
     - name: Organize files
       id: organize
