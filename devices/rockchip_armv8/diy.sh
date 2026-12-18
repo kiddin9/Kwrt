@@ -5,9 +5,9 @@ SHELL_FOLDER=$(dirname $(readlink -f "$0"))
 
 #bash $SHELL_FOLDER/../common/kernel_6.6.sh
 
-rm -rf package/boot/uboot-rockchip target/linux/rockchip
+rm -rf package/boot/{*rockchip*,rkbin} target/linux/rockchip
 
-git_clone_path master https://github.com/coolsnowwolf/lede target/linux/rockchip package/boot/uboot-rockchip
+git_clone_path master https://github.com/coolsnowwolf/lede target/linux/rockchip package/boot/uboot-rockchip  package/boot/arm-trusted-firmware-rockchip  package/boot/rockchip-rkbin
 
 git_clone_path main https://github.com/SlAlot/ImmortalWrt_Photonicat1 package/luci-app-swrt-power package/swrt-pcat-manager  package/wlmb-server  package/luci-app-wlmbstart
 
